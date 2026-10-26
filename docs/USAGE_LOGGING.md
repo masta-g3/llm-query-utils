@@ -38,6 +38,8 @@ The application owns connection configuration. Registration does not open a conn
 
 The shared INSERT function accepts rows in `usage_db.USAGE_COLUMNS` order. It does not commit or close a caller-owned connection. UUID conflicts are ignored for event replay. Ordinary callbacks generate an ID per event; they do not provide a durable queue. The direct-Pi uploader preserves its existing durable pending files, IDs, destination checks, and deletion-after-commit behavior. Do not enable a second Pi logging extension on Python query calls.
 
+The shared writer stores known reporting aliases under a canonical `model_name` and preserves the exact submitted identifier in `original_model_name`. `provider` records the provider from a recognized alias; bare model names and unknown identifiers do not establish a provider. Readers group by `model_name` and can use the other two columns for tracing. This storage normalization does not change query routing or pricing.
+
 ## Prices are estimates, not bills
 
 `total_cost` is the authoritative whole-call API-equivalent estimate. NULL means the total is unverified. A reported zero is different from an unknown price.
@@ -83,11 +85,17 @@ uv run --no-sync python scripts/consolidate_usage.py attribute-pi \
 # Preview the matched count and prompt-plus-completion sum. Then apply explicitly.
 uv run --no-sync python scripts/consolidate_usage.py backfill-zero-cache
 uv run --no-sync python scripts/consolidate_usage.py backfill-zero-cache --apply
+
+# Preview known historical model aliases, then apply after reviewing the counts.
+uv run --no-sync python scripts/consolidate_usage.py backfill-model-identity
+uv run --no-sync python scripts/consolidate_usage.py backfill-model-identity --apply
 ```
 
-The additive SQL is `migrations/001_central_usage.sql`. It expects the existing papers table. For a fresh sentiment installation on this shared database, provision that canonical contract rather than rerunning the superseded sentiment migration 017 that creates the public duplicate. Do not rewrite migration 017 in place.
+The `schema` command applies `migrations/001_central_usage.sql` and `migrations/002_usage_model_identity.sql`. Both are additive and expect the existing papers table. Apply them with the table-owner role before releasing the shared writer; ordinary application credentials may lack permission to alter the table. Migration 002 adds `original_model_name` and `provider`. For a fresh sentiment installation on this shared database, provision that canonical contract rather than rerunning the superseded sentiment migration 017 that creates the public duplicate. Do not rewrite migration 017 in place.
 
 Copying preserves UUIDs, UTC instants, process/model identity, token counts, raw nullable costs, and reasoning counts. Same-ID conflicts stop the copy; reruns skip identical records. Cost comparisons allow 1e-12 per field and 1e-6 across the copied source subset for float-to-numeric conversion. Differences above those bounds require investigation. NULL counts and non-cost fields must match exactly.
+
+`backfill-model-identity` changes only explicit known aliases without existing identity metadata. It preserves each changed row's original model name and provider, and leaves usage, costs, UUIDs, and unknown identifiers untouched. Repeating it skips already-normalized rows. Bare historical names remain unchanged; their provider is unknown. Complete any source-table copy, reconciliation, and historical Pi attribution before renaming historical models: copy verification compares model names exactly, and Pi attribution requires provider-qualified names.
 
 ## Post-commit rollout
 

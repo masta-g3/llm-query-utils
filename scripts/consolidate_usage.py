@@ -17,7 +17,10 @@ from pathlib import Path
 import psycopg2
 from psycopg2.extras import RealDictCursor, execute_values
 
+from llm_query_utils.usage_models import MODEL_ALIASES
+
 SCHEMA_SQL = Path(__file__).resolve().parents[1] / "migrations/001_central_usage.sql"
+MODEL_SCHEMA_SQL = SCHEMA_SQL.with_name("002_usage_model_identity.sql")
 PROCESSES = ("sentiment_analyze", "sentiment_context_labels", "sentiment_batch_context_labels")
 COMPONENTS = (
     ("prompt_cost", "prompt_tokens"),
@@ -58,6 +61,30 @@ ZERO_CACHE_BACKFILL_PREDICATE = """project_id IS NULL AND total_cost IS NULL
 def apply_schema(conn):
     with conn.cursor() as cur:
         cur.execute(SCHEMA_SQL.read_text())
+        cur.execute(MODEL_SCHEMA_SQL.read_text())
+
+
+def backfill_model_identity(conn, *, apply=False):
+    """Rename only explicit aliases, preserving originals and all usage values."""
+    mappings = [(original, canonical, provider) for original, (canonical, provider) in MODEL_ALIASES.items()]
+    with conn.cursor() as cur:
+        execute_values(cur, """SELECT p.model_name, count(*)
+            FROM papers.token_usage_logs p
+            JOIN (VALUES %s) AS aliases(original, canonical, provider)
+              ON p.model_name=aliases.original
+            WHERE p.original_model_name IS NULL AND p.provider IS NULL
+            GROUP BY p.model_name ORDER BY p.model_name""", mappings)
+        counts = dict(cur.fetchall())
+        updated = 0
+        if apply:
+            execute_values(cur, """UPDATE papers.token_usage_logs p
+                SET original_model_name=p.model_name,
+                    model_name=aliases.canonical, provider=aliases.provider
+                FROM (VALUES %s) AS aliases(original, canonical, provider)
+                WHERE p.model_name=aliases.original
+                  AND p.original_model_name IS NULL AND p.provider IS NULL""", mappings)
+            updated = cur.rowcount
+    return {"matched": sum(counts.values()), "models": counts, "updated": updated, "dry_run": not apply}
 
 
 def database_identity(conn):
@@ -301,7 +328,7 @@ def retire_source(conn, verification, restore_evidence, backup, *, writers_quies
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("schema", "copy", "verify", "attribute-pi", "backfill-zero-cache", "backup-evidence", "retire"))
+    parser.add_argument("action", choices=("schema", "copy", "verify", "attribute-pi", "backfill-zero-cache", "backfill-model-identity", "backup-evidence", "retire"))
     parser.add_argument("--dsn", default=os.environ.get("USAGE_MIGRATION_DSN"), help="explicit DSN or USAGE_MIGRATION_DSN; .env is not loaded")
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--output", type=Path)
@@ -329,7 +356,7 @@ def main(argv=None):
             if args.action == "schema":
                 if args.apply:
                     apply_schema(conn)
-                result = {"schema_applied": args.apply, "sql": SCHEMA_SQL.read_text()}
+                result = {"schema_applied": args.apply, "sql": SCHEMA_SQL.read_text() + MODEL_SCHEMA_SQL.read_text()}
             elif args.action == "copy":
                 result = copy_usage(conn, apply=args.apply)
             elif args.action == "verify":
@@ -339,6 +366,8 @@ def main(argv=None):
                 result = attribute_pi(conn, args.profile, apply=args.apply)
             elif args.action == "backfill-zero-cache":
                 result = backfill_zero_cache(conn, apply=args.apply)
+            elif args.action == "backfill-model-identity":
+                result = backfill_model_identity(conn, apply=args.apply)
             elif args.action == "backup-evidence":
                 result = backup_evidence(conn, args.backup)
             elif not args.apply:

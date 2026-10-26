@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Iterable
 
 from .usage import UsageData
+from .usage_models import model_identity
 
 USAGE_COLUMNS = (
     "id",
@@ -36,13 +37,19 @@ def insert_usage_rows(connection: Any, rows: Iterable[tuple[Any, ...]]) -> None:
     if any(len(row) != len(USAGE_COLUMNS) for row in values_rows):
         raise ValueError(f"usage rows must contain {len(USAGE_COLUMNS)} values")
 
-    row_placeholders = "(" + ", ".join(["%s"] * len(USAGE_COLUMNS)) + ")"
+    stored_rows = []
+    for row in values_rows:
+        original = row[2]
+        canonical, provider = model_identity(original)
+        stored_rows.append(row[:2] + (canonical,) + row[3:] + (original, provider))
+    columns = USAGE_COLUMNS + ("original_model_name", "provider")
+    row_placeholders = "(" + ", ".join(["%s"] * len(columns)) + ")"
     sql = (
-        f"INSERT INTO papers.token_usage_logs ({', '.join(USAGE_COLUMNS)}) VALUES "
+        f"INSERT INTO papers.token_usage_logs ({', '.join(columns)}) VALUES "
         + ", ".join([row_placeholders] * len(values_rows))
         + " ON CONFLICT (id) DO NOTHING"
     )
-    values = tuple(value for row in values_rows for value in row)
+    values = tuple(value for row in stored_rows for value in row)
     with connection.cursor() as cursor:
         cursor.execute(sql, values)
 

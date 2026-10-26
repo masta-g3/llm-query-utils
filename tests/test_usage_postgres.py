@@ -29,7 +29,8 @@ def database():
             completion_tokens integer, prompt_cost numeric, completion_cost numeric,
             cache_creation_input_tokens integer, cache_read_input_tokens integer,
             cache_creation_cost numeric, cache_read_cost numeric, project_id text,
-            reasoning_output_tokens integer, total_cost numeric)""")
+            reasoning_output_tokens integer, total_cost numeric,
+            original_model_name text, provider text)""")
     yield params, conn
     conn.close()
 
@@ -67,6 +68,7 @@ def test_real_pi_commit_failure_retains_uuid_and_retry_is_idempotent(database, t
         destination=pi_logging.destination_fingerprint(params["host"], params["port"], params["dbname"], "papers.token_usage_logs"),
     )
     record = make_record(profile)
+    record["model_name"] = "openai-codex/gpt-6.1-sol"
     record["usage"] = {"reasoning": 4, "cost": {"total": 0.75}}
     pending = tmp_path / f"{record['id']}.json"
     pending.write_text(json.dumps(record))
@@ -87,3 +89,5 @@ def test_real_pi_commit_failure_retains_uuid_and_retry_is_idempotent(database, t
     with conn.cursor() as cur:
         cur.execute("SELECT id::text,project_id,total_cost,reasoning_output_tokens,prompt_tokens FROM papers.token_usage_logs")
         assert cur.fetchall() == [(record["id"], "example-project", Decimal("0.75"), 4, None)]
+        cur.execute("SELECT model_name,original_model_name,provider FROM papers.token_usage_logs")
+        assert cur.fetchone() == ("gpt-6.1-sol", "openai-codex/gpt-6.1-sol", "openai-codex")

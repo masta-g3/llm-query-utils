@@ -145,7 +145,7 @@ Other routes reject `return_usage=True`. Default return values do not change. `U
 
 ## PostgreSQL usage callback
 
-Apply `migrations/001_central_usage.sql` before releasing these writers. See [central usage logging](docs/USAGE_LOGGING.md) for the table contract, verified totals, historical migration, and guarded rollout. No query or uploader changes the schema automatically.
+Apply `migrations/001_central_usage.sql` and `migrations/002_usage_model_identity.sql` before releasing these writers. See [central usage logging](docs/USAGE_LOGGING.md) for the table contract, verified totals, historical migration, and guarded rollout. No query or uploader changes the schema automatically.
 
 Install the `pi-logging` extra for PostgreSQL support. Register one callback with an explicit project and a fresh DBAPI connection factory:
 

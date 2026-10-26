@@ -57,8 +57,8 @@ def test_insert_usage_rows_batches_without_owning_transaction():
     sql, values = connection.executions[0]
     assert "papers.token_usage_logs" in sql
     assert "ON CONFLICT (id) DO NOTHING" in sql
-    assert sql.count("%s") == 2 * len(USAGE_COLUMNS)
-    assert values == row + row
+    assert sql.count("%s") == 2 * (len(USAGE_COLUMNS) + 2)
+    assert values == (row + (row[2], None)) * 2
 
 
 def test_postgres_callback_maps_event_and_owns_connection():
@@ -85,7 +85,19 @@ def test_postgres_callback_maps_event_and_owns_connection():
     assert isinstance(UUID(row[0]), UUID)
     assert isinstance(row[1], datetime) and row[1].tzinfo is None
     assert row[2:5] == ("openai-codex/gpt-5.5", "sentiment_analyze", None)
-    assert row[13:] == ("sentiment", 2, 0.3)
+    assert row[13:] == ("sentiment", 2, 0.3, "openai-codex/gpt-5.5", None)
+
+
+def test_shared_insert_normalizes_alias_and_preserves_original():
+    connection = Connection()
+    row = list(range(len(USAGE_COLUMNS)))
+    row[2] = "openai-codex/gpt-6.1-sol"
+    insert_usage_rows(connection, [tuple(row)])
+    sql, values = connection.executions[0]
+    assert values[2] == "gpt-6.1-sol"
+    assert values[-2:] == ("openai-codex/gpt-6.1-sol", "openai-codex")
+    assert values[:2] == tuple(row[:2]) and values[3:16] == tuple(row[3:])
+    assert "original_model_name, provider" in sql
 
 
 def test_postgres_callback_skips_no_process_without_connecting():

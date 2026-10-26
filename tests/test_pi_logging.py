@@ -246,10 +246,10 @@ def test_flush_commits_one_batch_then_deletes(profile):
     assert len(inserts) == 1
     sql, params = inserts[0]
     assert "ON CONFLICT (id) DO NOTHING" in sql
-    assert sql.count("%s") == len(params) == 32
-    actual_rows = {params[i]: params[i:i + 16] for i in range(0, len(params), 16)}
+    assert sql.count("%s") == len(params) == 36
+    actual_rows = {params[i]: params[i:i + 18] for i in range(0, len(params), 18)}
     assert actual_rows == {
-        record['id']: pi_logging.record_values(record, loaded.destination, loaded.project_id)
+        record['id']: pi_logging.record_values(record, loaded.destination, loaded.project_id) + (record['model_name'], None)
         for record in (first, second)
     }
 
