@@ -29,11 +29,11 @@ USAGE_COLUMNS = (
 )
 
 
-def insert_usage_rows(connection: Any, rows: Iterable[tuple[Any, ...]]) -> None:
-    """Insert rows in USAGE_COLUMNS order without committing the caller's connection."""
+def insert_usage_rows(connection: Any, rows: Iterable[tuple[Any, ...]]) -> int:
+    """Return inserted count without committing the caller's connection."""
     values_rows = list(rows)
     if not values_rows:
-        return
+        return 0
     if any(len(row) != len(USAGE_COLUMNS) for row in values_rows):
         raise ValueError(f"usage rows must contain {len(USAGE_COLUMNS)} values")
 
@@ -52,6 +52,7 @@ def insert_usage_rows(connection: Any, rows: Iterable[tuple[Any, ...]]) -> None:
     values = tuple(value for row in stored_rows for value in row)
     with connection.cursor() as cursor:
         cursor.execute(sql, values)
+        return cursor.rowcount
 
 
 def postgres_usage_callback(

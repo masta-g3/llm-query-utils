@@ -8,8 +8,11 @@ wheels/
 
 # Virtual environments
 .venv
+.env
 
 # Claude Code
 .claude/
 
 agent-work/worktrees/
+.pi/usage-logging.json
+tmp/wf/

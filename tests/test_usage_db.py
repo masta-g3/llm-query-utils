@@ -19,6 +19,7 @@ class Cursor:
 
     def execute(self, sql, values):
         self.connection.executions.append((sql, values))
+        self.rowcount = len(values) // (len(USAGE_COLUMNS) + 2)
 
 
 class Connection:
@@ -51,7 +52,7 @@ def test_insert_usage_rows_batches_without_owning_transaction():
     connection = Connection()
     row = tuple(range(len(USAGE_COLUMNS)))
 
-    insert_usage_rows(connection, [row, row])
+    assert insert_usage_rows(connection, [row, row]) == 2
 
     assert connection.commits == 0 and not connection.closed
     sql, values = connection.executions[0]

@@ -61,6 +61,8 @@ def make_record(profile, **updates):
 
 
 class FakeCursor:
+    rowcount = 0
+
     def __init__(self, connection):
         self.connection = connection
 

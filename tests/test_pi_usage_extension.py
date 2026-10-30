@@ -183,6 +183,23 @@ def test_collects_each_assistant_response_and_filters_tool_cycle_events(tmp_path
     assert "usage upload failed" in result.stderr
 
 
+def test_marker_is_appended_at_each_session_start_before_usage(tmp_path):
+    result = run_node(tmp_path, """
+        const entries = [];
+        pi.appendEntry = (customType, data) => entries.push({customType, data});
+        await emit('session_start');
+        ctx.sessionManager.getSessionId = () => 'child-session';
+        await emit('session_start');
+        console.log(JSON.stringify(entries));
+    """)
+    assert result.returncode == 0, result.stderr
+    assert json.loads(result.stdout) == [
+        {'customType': 'llm-usage', 'data': {'session_id': 'session-123', 'project_id': 'atlas'}},
+        {'customType': 'llm-usage', 'data': {'session_id': 'child-session', 'project_id': 'atlas'}},
+    ]
+    assert pending_records(tmp_path) == []
+
+
 def test_duplicate_factory_registration_is_ignored(tmp_path):
     message = assistant(timestamp=1_700_000_000_000, usage={"input": 1, "output": 2})
     result = run_node(

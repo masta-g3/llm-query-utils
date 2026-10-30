@@ -151,6 +151,13 @@ export default function piUsageExtension(pi) {
   const seenCompactionIds = new Set();
   let compactionModel = null;
 
+  pi.on("session_start", async (_event, ctx) => {
+    pi.appendEntry("llm-usage", {
+      session_id: String(ctx.sessionManager.getSessionId()),
+      project_id: config.project_id,
+    });
+  });
+
   pi.on("message_end", async (event, ctx) => {
     const message = event.message;
     if (!message || message.role !== "assistant") return;

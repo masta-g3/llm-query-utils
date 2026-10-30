@@ -51,9 +51,59 @@ The shared writer stores known reporting aliases under a canonical `model_name` 
 
 The raw component columns remain for compatibility and investigation. They do not have one universal additive meaning across historical transports. Readers must sum `total_cost`, and report `count(*) FILTER (WHERE total_cost IS NULL)` separately. Do not replace an all-NULL dollar sum with zero. Reasoning-token counts are metadata, not another charge to add to output costs.
 
-Only proven history receives totals. The sentiment migration distinguishes positive GPT-5.5 Pi component prices from the old local GPT-5 placeholder-zero path. Records that cannot establish a complete total remain NULL. Historical direct-Pi attribution requires an explicit profile, matching process prefix, nonempty session ID, and provider-qualified model. Ambiguous generic process names stay unassigned. No operation prices old tokens using today's price catalog.
+Only proven history receives totals. The sentiment migration distinguishes positive GPT-5.5 Pi component prices from the old local GPT-5 placeholder-zero path. Records that cannot establish a complete total remain NULL. Historical direct-Pi attribution requires an explicit profile, matching process prefix, nonempty session ID, and provider-qualified model. Ambiguous generic process names stay unassigned. The interactive Pi session importer below is the sole exception to the rule against pricing old tokens with today's catalog.
 
 The zero-cache historical backfill verifies API-equivalent estimates, not invoices. It applies only to unassigned rows; assigned unknowns remain under their writer or migration's provenance rules. Both cache token counts must be zero, both cache costs are NULL or zero, and prompt/completion tokens and prices form complete, finite, nonnegative pairs. Positive usage requires a positive price; zero usage requires a zero price. All-zero placeholders remain unverified. With zero cache, both additive and cache-inclusive contracts reduce to prompt plus completion. The source evidence is retired `llmpedia` commit `5ea5e35`, `llmpedia_workflows` commit `417f124`, and this utility's commits `a12dd10`, `70ef403`, and `4ed474f`. It changes only a NULL `total_cost` and is safe to rerun.
+
+## Interactive Pi session import
+
+`llm-usage import-sessions` reads `~/.pi/agent/sessions/*/*.jsonl` and uses the same profile, validator, claude-bridge estimator, and idempotent INSERT as `pi-logged`. It creates one row per assistant message with usage, with `process_id='interactive'`, the header's session ID, the entry's UTC timestamp, and a UUIDv5 derived from session ID plus entry ID. It never updates or deletes existing rows. User/tool messages and compaction entries without assistant usage are not imported. Malformed lines are reported and skipped.
+
+Project attribution uses the first Git checkout in a `~/Code` path. Code paths without a Git checkout, the home folder, and `~/Logs` use `no-repo`, including their `.memory/<id>` sessions. Historical external and nested `agent-work/worktrees/<ticket>/<repo>` paths resolve by their repo segment, even after deletion; trailing `.memory/<id>` is stripped. Hub `worktrees/<repo>/<branch>` paths resolve to the repo, and Hub workspace sessions use `pi-agent-hub-workspace`. `/tmp`, `/private/tmp`, and macOS `/var/folders` paths use `scratch`; other paths use their final directory. A matching repo profile under `~/Code` overrides a repo name with its `project_id`.
+
+The importer avoids automated usage through these rules:
+
+- It reads pending `~/.local/state/llm-query-utils/pi/*/*.json` session IDs **before** querying database history. Either source excludes the whole session. History includes any non-interactive row at any date, not only the import window. Invalid pending data stops the import rather than risking duplicate attribution.
+- The source extension appends a custom `llm-usage` marker at every `session_start`, before responses. Its data contains `session_id` and `project_id`. Only a marker matching the file header's session ID owns the following entries; a fork's copied parent marker does not. `pi-logged` already propagates itself to tmux children, which receive their own markers when the updated source extension is in use.
+- Entries before a matching marker remain interactive unless the whole session is excluded by history or spool. Previously imported interactive rows are retained when a session later resumes through `pi-logged`; subsequent imports add nothing. An interactive prefix not imported before that resume may be missed. Resuming an automated session with plain Pi can also undercount; use a new session when changing logging mode.
+- The `llmpedia_workflows` repo is denied because its thumbnail job runs plain Pi. Moving that job to `pi-logged` is tracked separately.
+- Legacy KB pipeline children are skipped when their first user message is a pi-tmux-subagents task file naming `Agent: kb-*`. Later mentions and quoted tasks in summary prompts do not establish that ownership. Top-level `~/Logs/llmpedia` sessions remain interactive.
+- Forks import only entries at or after the fork header's timestamp. Every message must also meet `--since`, including messages in resumed older sessions.
+
+**Narrow historical pricing exception:** the initial 90-day interactive import prices claude-bridge tokens using today's Anthropic LiteLLM rates. On 2026-10-30, 14,579 existing automated `claude-bridge/claude-opus-5-5` rows since 2026-08-01 matched those rates: input $4/M, output $20/M, cache read $0.20/M, cache write $5/M. Cache-read differences were at most $0.0000004 per row, within the component column's six-decimal rounding. This check does not establish an invoice amount or authorize repricing any existing row. Other providers keep Pi's reported total; incomplete totals remain NULL.
+
+```bash
+cd /Users/manager/Code/llm-query-utils
+# Read-only database preview. Never advances the watermark.
+uv run --no-sync llm-usage import-sessions --config .pi/usage-logging.json \
+  --dry-run --since 2026-08-01
+# Only after reviewing project counts and obtaining write approval:
+uv run --no-sync llm-usage import-sessions --config .pi/usage-logging.json \
+  --since 2026-08-01
+```
+
+The gitignored importer profile uses the same destination and explicit credential-file contract as direct Pi logging. Dry runs print per-project sessions, rows, tokens (input, output and both cache components), verified cost, and unverified counts. Counts describe eligible input rows, including already imported rows; the write result separately reports how many rows were inserted. Replay inserts zero rows.
+
+Without `--since`, scans use the last successful scan start minus a two-hour overlap, and a 90-day per-message cutoff. An initial run without state scans 90 days. State lives at `~/.local/state/llm-query-utils/pi-sessions-<destination fingerprint>.json`; it advances to the scan **start**, not its end, only after all 500-row batches commit. A failed later batch can leave earlier committed rows, but not an advanced watermark; replay is safe. Dry runs use a read-only database session and never write usage rows or the watermark.
+
+The hourly v3 wf definition is `workflows/defs/llm_usage_import_sessions.yaml`. It is enabled after the approved backfill and reconciliation, and `first_run_policy: run_immediately` runs one import on start before the hourly cycle. Validate without running it:
+
+```bash
+bash /Users/manager/Code/wf/scripts/workflows.sh schedule --json repo:llm-query-utils
+```
+
+Starting `workflow:llm-query-utils_import_sessions` writes usage and wf history, so it is not a manifest validation command. wf's shared `PROJECT_DEFAULTS` entry selects the utility's repo-local `.env`, `uv run python`, and `papers.workflow_runs`. The local `.env` is a gitignored symlink to `../agent-atlas/.env`; credentials are not copied. The importer's explicit profile points at the same credential file.
+
+The separate uv tool uses an editable install with the `pi-logging` extra. Update it in that same mode and preserve extras when releasing the marker extension:
+
+```bash
+uv tool list --show-paths
+uv tool install --reinstall-package llm-query-utils \
+  --editable '/Users/manager/Code/llm-query-utils[pi-logging]'
+command -v pi-logged
+```
+
+Check the tool receipt and interpreter's import origin. Verify a matching `llm-usage` marker in session files after a natural scheduled agent-atlas tick; do not trigger a test LLM call merely to check logging.
 
 ## Local editable installation
 

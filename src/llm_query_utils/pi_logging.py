@@ -441,7 +441,17 @@ def usage_main() -> int:
     worker_parser = subparsers.add_parser("_flush-worker", help=argparse.SUPPRESS)
     for command_parser in (flush_parser, worker_parser):
         command_parser.add_argument("--config", required=True)
+    import_parser = subparsers.add_parser("import-sessions", help="import interactive Pi session usage")
+    import_parser.add_argument("--config", required=True)
+    import_parser.add_argument("--since", type=lambda text: datetime.strptime(text, "%Y-%m-%d"))
+    import_parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
+    if args.command == "import-sessions":
+        from .pi_sessions import import_sessions, print_result
+
+        result = import_sessions(load_profile(args.config), args.since, dry_run=args.dry_run)
+        print_result(result, dry_run=args.dry_run)
+        return 0
     if args.command == "flush":
         return _bounded_flush(args.config)
     return _flush_worker(args.config)
