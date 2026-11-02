@@ -1,5 +1,1 @@
-project: llm-query-utils
 repo: llm-query-utils
-version: 3
-workflow_files:
-  - defs/*.yaml

@@ -1,0 +1,6 @@
+description: Import interactive Pi session usage hourly.
+schedule:
+  every: 1h
+steps:
+  - name: import
+    run: uv run --no-sync llm-usage import-sessions --config .pi/usage-logging.json
