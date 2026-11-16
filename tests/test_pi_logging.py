@@ -28,7 +28,7 @@ def profile(tmp_path, monkeypatch):
     path.write_text(json.dumps({
         "project_id": "example-project",
         "env_file": "../.env",
-        "table": "papers.token_usage_logs",
+        "table": "ops.token_usage_logs",
     }))
     return path
 
@@ -108,7 +108,7 @@ def test_profile_uses_explicit_env_and_stable_secret_free_destination(profile, m
         "host": "db.internal", "port": "5433",
     }
     assert loaded.destination == pi_logging.destination_fingerprint(
-        "db.internal", "5433", "usage", "papers.token_usage_logs"
+        "db.internal", "5433", "usage", "ops.token_usage_logs"
     )
     assert "secret" not in loaded.destination
     assert stat.S_IMODE(loaded.spool_dir.stat().st_mode) == 0o700

@@ -1,6 +1,6 @@
 # Central usage logging
 
-All migrated writers use `llmpedia.papers.token_usage_logs`. `project_id` identifies the application; `process_id` identifies its task. Keep both. Task names are not globally unique.
+All migrated writers use `ops.token_usage_logs`. `project_id` identifies the application; `process_id` identifies its task. Keep both. Task names are not globally unique.
 
 | Writer | Project ID |
 |---|---|
@@ -141,7 +141,7 @@ uv run --no-sync python scripts/consolidate_usage.py backfill-model-identity
 uv run --no-sync python scripts/consolidate_usage.py backfill-model-identity --apply
 ```
 
-The `schema` command applies `migrations/001_central_usage.sql` and `migrations/002_usage_model_identity.sql`. Both are additive and expect the existing papers table. Apply them with the table-owner role before releasing the shared writer; ordinary application credentials may lack permission to alter the table. Migration 002 adds `original_model_name` and `provider`. For a fresh sentiment installation on this shared database, provision that canonical contract rather than rerunning the superseded sentiment migration 017 that creates the public duplicate. Do not rewrite migration 017 in place.
+The `schema` command applies `migrations/001_central_usage.sql` and `migrations/002_usage_model_identity.sql`. Both are additive and expect the existing ops table. Apply them with the table-owner role before releasing the shared writer; ordinary application credentials may lack permission to alter the table. Migration 002 adds `original_model_name` and `provider`. For a fresh sentiment installation on this shared database, provision that canonical contract rather than rerunning the superseded sentiment migration 017 that creates the public duplicate. Do not rewrite migration 017 in place.
 
 Copying preserves UUIDs, UTC instants, process/model identity, token counts, raw nullable costs, and reasoning counts. Same-ID conflicts stop the copy; reruns skip identical records. Cost comparisons allow 1e-12 per field and 1e-6 across the copied source subset for float-to-numeric conversion. Differences above those bounds require investigation. NULL counts and non-cost fields must match exactly.
 
@@ -153,7 +153,7 @@ Do not run this during implementation. Review and commit all six repositories fi
 
 1. Inspect current writers and actual database destinations. Record current package/import origins and relevant wf state. Back up both usage tables to private, non-Git storage. Apply the additive schema only after confirming the backup.
 2. Deliver the shared utility and consumer changes at safe batch boundaries. Do not interrupt an LLM response. Install the local editable source in each actual interpreter and compare dependency checks to its baseline. Do not fix unrelated package drift here.
-3. Run copy dry-run, then initial copy. Hold sentiment writes at a safe boundary, run the final delta, and verify. Switch its released code to the canonical writer before resuming. Other projects can keep writing to papers during the copy.
+3. Run copy dry-run, then initial copy. Hold sentiment writes at a safe boundary, run the final delta, and verify. Switch its released code to the canonical writer before resuming. Other projects can keep writing to ops during the copy.
 4. Observe newly labeled records from each active writer. Preserve task/model settings. Do not trigger a posting or collection job just to test logging. If an application has no scheduled call yet, keep its observation gate pending.
 5. Take a **fresh final backup** after public source writes have stopped. The restore proof must match the final source fingerprint, not an earlier backup made while sentiment was still writing.
 6. Restore that backup into a separate disposable database. Generate restore evidence from that database, as shown below. Preview historical attribution, apply only proven rules, then deploy the homepage and verify filtered totals against SQL.
@@ -188,9 +188,9 @@ PG=/opt/homebrew/opt/postgresql@16/bin
 # EVIDENCE and BACKUP are private paths chosen for this rollout.
 # SOURCE_DSN and RESTORE_DSN are explicit, DIFFERENT databases.
 "$PG/pg_dump" -Fc --dbname "$SOURCE_DSN" \
-  --table=public.token_usage_logs --table=papers.token_usage_logs --file "$BACKUP"
-# Create an empty disposable restore database first, with its papers schema.
-"$PG/psql" "$RESTORE_DSN" -v ON_ERROR_STOP=1 -c 'CREATE SCHEMA papers'
+  --table=public.token_usage_logs --table=ops.token_usage_logs --file "$BACKUP"
+# Create an empty disposable restore database first, with its ops schema.
+"$PG/psql" "$RESTORE_DSN" -v ON_ERROR_STOP=1 -c 'CREATE SCHEMA ops'
 "$PG/pg_restore" --exit-on-error --dbname "$RESTORE_DSN" "$BACKUP"
 USAGE_MIGRATION_DSN="$RESTORE_DSN" uv run --no-sync python scripts/consolidate_usage.py \
   backup-evidence --backup "$BACKUP" --output "$EVIDENCE/restored-backup.json"
@@ -213,7 +213,7 @@ SELECT project_id, process_id, model_name, count(*) AS calls,
        count(total_cost) AS verified_calls,
        count(*) FILTER (WHERE total_cost IS NULL) AS unverified_calls,
        sum(total_cost) AS verified_estimate
-FROM papers.token_usage_logs
+FROM ops.token_usage_logs
 WHERE tstp >= :cutover_utc
 GROUP BY project_id, process_id, model_name;
 

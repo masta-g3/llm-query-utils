@@ -56,7 +56,7 @@ def test_insert_usage_rows_batches_without_owning_transaction():
 
     assert connection.commits == 0 and not connection.closed
     sql, values = connection.executions[0]
-    assert "papers.token_usage_logs" in sql
+    assert "ops.token_usage_logs" in sql
     assert "ON CONFLICT (id) DO NOTHING" in sql
     assert sql.count("%s") == 2 * (len(USAGE_COLUMNS) + 2)
     assert values == (row + (row[2], None)) * 2

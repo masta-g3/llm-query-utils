@@ -209,7 +209,7 @@ class Connection:
 
 
 def profile(home):
-    return Profile('importer', home/'profile', home/'.env', 'papers.token_usage_logs', {},
+    return Profile('importer', home/'profile', home/'.env', 'ops.token_usage_logs', {},
                    home/'.local/state/llm-query-utils/pi/importer', 'destination')
 
 

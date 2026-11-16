@@ -27,9 +27,9 @@ def conn():
     assert params.get("host", "").startswith("/tmp/")
     connection = psycopg2.connect(dsn)
     with connection.cursor() as cur:
-        cur.execute("DROP SCHEMA IF EXISTS papers CASCADE; DROP TABLE IF EXISTS public.token_usage_logs CASCADE; CREATE SCHEMA papers")
+        cur.execute("DROP SCHEMA IF EXISTS ops CASCADE; DROP TABLE IF EXISTS public.token_usage_logs CASCADE; CREATE SCHEMA ops")
         cur.execute("""
-            CREATE TABLE papers.token_usage_logs (
+            CREATE TABLE ops.token_usage_logs (
               id uuid PRIMARY KEY, tstp timestamp NOT NULL, model_name varchar(255) NOT NULL,
               process_id varchar(255), prompt_tokens integer, completion_tokens integer,
               prompt_cost numeric, completion_cost numeric,
@@ -72,14 +72,14 @@ def test_schema_copy_dry_run_and_repeat(conn):
     assert before["missing"] == 1
     assert before["source_count"] == 1
     with conn.cursor() as cur:
-        cur.execute("SELECT count(*) FROM papers.token_usage_logs")
+        cur.execute("SELECT count(*) FROM ops.token_usage_logs")
         assert cur.fetchone()[0] == 0
     migration.copy_usage(conn, apply=True)
     report = migration.verify_usage(conn)
     assert report["missing"] == 0 and report["conflicts"] == 0
     assert migration.copy_usage(conn, apply=True)["inserted"] == 0
     with conn.cursor() as cur:
-        cur.execute("SELECT project_id,tstp,total_cost,session_id,reasoning_output_tokens FROM papers.token_usage_logs WHERE id=%s", (source_id,))
+        cur.execute("SELECT project_id,tstp,total_cost,session_id,reasoning_output_tokens FROM ops.token_usage_logs WHERE id=%s", (source_id,))
         assert cur.fetchone() == ("sentiment", datetime(2026, 9, 1, 0, 30), Decimal("0.3"), None, 0)
 
 
@@ -87,7 +87,7 @@ def test_batched_copy_preserves_old_canonical_writer_rows(conn):
     migration.apply_schema(conn)
     legacy_id = str(uuid4())
     with conn.cursor() as cur:
-        cur.execute("INSERT INTO papers.token_usage_logs(id,tstp,model_name,process_id,prompt_cost,completion_cost) VALUES (%s,now(),'legacy-model','legacy-task',1,2)", (legacy_id,))
+        cur.execute("INSERT INTO ops.token_usage_logs(id,tstp,model_name,process_id,prompt_cost,completion_cost) VALUES (%s,now(),'legacy-model','legacy-task',1,2)", (legacy_id,))
         from psycopg2.extras import execute_values
         execute_values(cur, """INSERT INTO public.token_usage_logs
             (id,tstp,model_name,process_id,prompt_tokens,completion_tokens,prompt_cost,completion_cost)
@@ -96,7 +96,7 @@ def test_batched_copy_preserves_old_canonical_writer_rows(conn):
     assert report["inserted"] == report["source_count"] == 1003
     assert report["costs_match"] and report["nulls_match"]
     with conn.cursor() as cur:
-        cur.execute("SELECT project_id,total_cost,prompt_cost,completion_cost FROM papers.token_usage_logs WHERE id=%s", (legacy_id,))
+        cur.execute("SELECT project_id,total_cost,prompt_cost,completion_cost FROM ops.token_usage_logs WHERE id=%s", (legacy_id,))
         assert cur.fetchone() == (None, None, Decimal(1), Decimal(2))
     assert migration.copy_usage(conn, apply=True)["inserted"] == 0
 
@@ -106,7 +106,7 @@ def test_unknown_prices_and_placeholder_zeros_stay_unknown(conn):
     ids = [add_source(conn, costs=(0, 0)), add_source(conn, costs=(0.1, None)), add_source(conn, model="unknown-model")]
     migration.copy_usage(conn, apply=True)
     with conn.cursor() as cur:
-        cur.execute("SELECT total_cost FROM papers.token_usage_logs WHERE id=ANY(%s::uuid[])", (ids,))
+        cur.execute("SELECT total_cost FROM ops.token_usage_logs WHERE id=ANY(%s::uuid[])", (ids,))
         assert cur.fetchall() == [(None,), (None,), (None,)]
     assert migration.verify_usage(conn)["unverified_totals"] == 3
 
@@ -116,7 +116,7 @@ def test_collision_and_unexpected_source_refused(conn):
     row_id = add_source(conn)
     migration.copy_usage(conn, apply=True)
     with conn.cursor() as cur:
-        cur.execute("UPDATE papers.token_usage_logs SET prompt_tokens=999 WHERE id=%s", (row_id,))
+        cur.execute("UPDATE ops.token_usage_logs SET prompt_tokens=999 WHERE id=%s", (row_id,))
     assert migration.verify_usage(conn)["conflicts"] == 1
     with pytest.raises(ValueError, match="conflict"):
         migration.copy_usage(conn, apply=True)
@@ -135,7 +135,7 @@ def test_empty_late_delta_and_null_parity(conn):
     migration.copy_usage(conn, apply=True)
     assert migration.verify_usage(conn)["missing"] == 0
     with conn.cursor() as cur:
-        cur.execute("SELECT prompt_cost,completion_cost,total_cost FROM papers.token_usage_logs WHERE id=%s", (first,))
+        cur.execute("SELECT prompt_cost,completion_cost,total_cost FROM ops.token_usage_logs WHERE id=%s", (first,))
         assert cur.fetchone() == (None, None, None)
 
 
@@ -164,7 +164,7 @@ def test_zero_cache_backfill_accepts_only_complete_historical_estimates(conn):
     with conn.cursor() as cur:
         for row in rows:
             label, *values = row
-            cur.execute("""INSERT INTO papers.token_usage_logs
+            cur.execute("""INSERT INTO ops.token_usage_logs
                 (id,tstp,model_name,process_id,project_id,prompt_tokens,prompt_cost,
                  completion_tokens,completion_cost,cache_creation_input_tokens,
                  cache_creation_cost,cache_read_input_tokens,cache_read_cost,total_cost)
@@ -174,22 +174,22 @@ def test_zero_cache_backfill_accepts_only_complete_historical_estimates(conn):
     with conn.cursor() as cur:
         cur.execute("""SELECT model_name,project_id,prompt_tokens,prompt_cost::text,completion_tokens,
             completion_cost::text,cache_creation_input_tokens,cache_creation_cost::text,
-            cache_read_input_tokens,cache_read_cost::text FROM papers.token_usage_logs ORDER BY model_name""")
+            cache_read_input_tokens,cache_read_cost::text FROM ops.token_usage_logs ORDER BY model_name""")
         raw_before = cur.fetchall()
     before = migration.backfill_zero_cache(conn, apply=False)
     assert before == {"matched": 2, "total_cost_sum": Decimal("1.25"), "updated": 0, "dry_run": True}
     with conn.cursor() as cur:
-        cur.execute("SELECT count(*) FROM papers.token_usage_logs WHERE total_cost IS NOT NULL")
+        cur.execute("SELECT count(*) FROM ops.token_usage_logs WHERE total_cost IS NOT NULL")
         assert cur.fetchone()[0] == 1
 
     applied = migration.backfill_zero_cache(conn, apply=True)
     assert applied == {"matched": 2, "total_cost_sum": Decimal("1.25"), "updated": 2, "dry_run": False}
     with conn.cursor() as cur:
-        cur.execute("SELECT model_name,project_id,total_cost,prompt_tokens,prompt_cost FROM papers.token_usage_logs ORDER BY model_name")
+        cur.execute("SELECT model_name,project_id,total_cost,prompt_tokens,prompt_cost FROM ops.token_usage_logs ORDER BY model_name")
         stored = {row[0]: row[1:] for row in cur.fetchall()}
         cur.execute("""SELECT model_name,project_id,prompt_tokens,prompt_cost::text,completion_tokens,
             completion_cost::text,cache_creation_input_tokens,cache_creation_cost::text,
-            cache_read_input_tokens,cache_read_cost::text FROM papers.token_usage_logs ORDER BY model_name""")
+            cache_read_input_tokens,cache_read_cost::text FROM ops.token_usage_logs ORDER BY model_name""")
         assert cur.fetchall() == raw_before
     assert stored["valid"] == (None, Decimal("0.75"), 100, Decimal("0.25"))
     assert stored["valid-zero-component"] == (None, Decimal("0.50"), 0, Decimal("0"))
@@ -204,10 +204,10 @@ def test_zero_cache_backfill_accepts_only_complete_historical_estimates(conn):
 def test_profile_attribution_requires_session_and_preserves_other_projects(conn, tmp_path):
     migration.apply_schema(conn)
     profile = tmp_path / "profile.json"
-    profile.write_text(json.dumps({"project_id": "llmpedia", "table": "papers.token_usage_logs"}))
+    profile.write_text(json.dumps({"project_id": "llmpedia", "table": "ops.token_usage_logs"}))
     with conn.cursor() as cur:
         for session, project in [("session-a", None), (None, None), ("session-b", "different")]:
-            cur.execute("""INSERT INTO papers.token_usage_logs
+            cur.execute("""INSERT INTO ops.token_usage_logs
               (id,tstp,model_name,process_id,session_id,project_id,prompt_tokens,completion_tokens,
                cache_creation_input_tokens,cache_read_input_tokens,prompt_cost,completion_cost)
               VALUES (%s,now(),'openai-codex/gpt-5.5','llmpedia/scheduler',%s,%s,10,2,0,0,0.1,0.2)""",
@@ -215,11 +215,11 @@ def test_profile_attribution_requires_session_and_preserves_other_projects(conn,
     with pytest.raises(ValueError, match="project"):
         migration.attribute_pi(conn, profile, apply=True)
     with conn.cursor() as cur:
-        cur.execute("DELETE FROM papers.token_usage_logs WHERE project_id='different'")
+        cur.execute("DELETE FROM ops.token_usage_logs WHERE project_id='different'")
     assert migration.attribute_pi(conn, profile, apply=False)["matched"] == 1
     assert migration.attribute_pi(conn, profile, apply=True)["updated"] == 1
     with conn.cursor() as cur:
-        cur.execute("SELECT project_id,total_cost FROM papers.token_usage_logs ORDER BY session_id NULLS LAST")
+        cur.execute("SELECT project_id,total_cost FROM ops.token_usage_logs ORDER BY session_id NULLS LAST")
         assert cur.fetchall() == [("llmpedia", Decimal("0.3")), (None, None)]
 
 
@@ -228,7 +228,7 @@ def test_profile_attribution_batches_and_preserves_totals(conn, tmp_path):
 
     migration.apply_schema(conn)
     profile = tmp_path / "profile.json"
-    profile.write_text(json.dumps({"project_id": "llmpedia", "table": "papers.token_usage_logs"}))
+    profile.write_text(json.dumps({"project_id": "llmpedia", "table": "ops.token_usage_logs"}))
     # Sorted IDs put an all-NULL total batch first and the conflict last.
     rows = [(f"{i:032x}", None, 10, None, None) for i in range(1, 1001)]
     rows += [
@@ -238,7 +238,7 @@ def test_profile_attribution_batches_and_preserves_totals(conn, tmp_path):
         (f"{1004:032x}", "different", 10, None, None),
     ]
     with conn.cursor() as cur:
-        execute_values(cur, """INSERT INTO papers.token_usage_logs
+        execute_values(cur, """INSERT INTO ops.token_usage_logs
             (id,project_id,prompt_tokens,prompt_cost,total_cost,tstp,model_name,process_id,
              session_id,completion_tokens,cache_creation_input_tokens,cache_read_input_tokens)
             VALUES %s""", rows,
@@ -250,7 +250,7 @@ def test_profile_attribution_batches_and_preserves_totals(conn, tmp_path):
                 INSERT INTO attribution_updates VALUES (1);
                 RETURN NULL;
             END $$;
-            CREATE TRIGGER count_attribution_updates AFTER UPDATE ON papers.token_usage_logs
+            CREATE TRIGGER count_attribution_updates AFTER UPDATE ON ops.token_usage_logs
                 FOR EACH STATEMENT EXECUTE FUNCTION pg_temp.record_attribution_update()
         """)
     for apply in (False, True):
@@ -259,22 +259,22 @@ def test_profile_attribution_batches_and_preserves_totals(conn, tmp_path):
     with conn.cursor() as cur:
         cur.execute("SELECT count(*) FROM attribution_updates")
         assert cur.fetchone()[0] == 0
-        cur.execute("SELECT count(*) FROM papers.token_usage_logs WHERE project_id IS NULL")
+        cur.execute("SELECT count(*) FROM ops.token_usage_logs WHERE project_id IS NULL")
         assert cur.fetchone()[0] == 1003
-        cur.execute("DELETE FROM papers.token_usage_logs WHERE project_id='different'")
-        cur.execute("SELECT * FROM papers.token_usage_logs ORDER BY id")
+        cur.execute("DELETE FROM ops.token_usage_logs WHERE project_id='different'")
+        cur.execute("SELECT * FROM ops.token_usage_logs ORDER BY id")
         before = cur.fetchall()
     report = migration.attribute_pi(conn, profile, apply=False)
     assert (report["matched"], report["would_update"], report["updated"], report["dry_run"]) == (1003, 1003, 0, True)
     with conn.cursor() as cur:
-        cur.execute("SELECT * FROM papers.token_usage_logs ORDER BY id")
+        cur.execute("SELECT * FROM ops.token_usage_logs ORDER BY id")
         assert cur.fetchall() == before
         cur.execute("SELECT count(*) FROM attribution_updates")
         assert cur.fetchone()[0] == 0
     report = migration.attribute_pi(conn, profile, apply=True)
     assert (report["matched"], report["would_update"], report["updated"], report["dry_run"]) == (1003, 1003, 1003, False)
     with conn.cursor() as cur:
-        cur.execute("SELECT project_id,total_cost FROM papers.token_usage_logs ORDER BY id")
+        cur.execute("SELECT project_id,total_cost FROM ops.token_usage_logs ORDER BY id")
         assert cur.fetchall() == [("llmpedia", None)] * 1000 + [
             ("llmpedia", Decimal(0)), ("llmpedia", Decimal("9.5")), ("llmpedia", Decimal("0.1")),
         ]
@@ -312,7 +312,7 @@ def restored_backup(conn, tmp_path):
         pytest.skip("local PostgreSQL 16 tools required for restore rehearsal")
     backup = tmp_path / "usage.dump"
     subprocess.run([str(pg / "pg_dump"), "-Fc", "--dbname", dsn,
-                    "--table=public.token_usage_logs", "--table=papers.token_usage_logs", "--file", str(backup)], check=True, capture_output=True)
+                    "--table=public.token_usage_logs", "--table=ops.token_usage_logs", "--file", str(backup)], check=True, capture_output=True)
     admin = psycopg2.connect(dsn)
     admin.autocommit = True
     with admin.cursor() as cur:
@@ -321,7 +321,7 @@ def restored_backup(conn, tmp_path):
     params = parse_dsn(dsn) | {"dbname": "usage_restore_test"}
     restored = psycopg2.connect(**params)
     with restored.cursor() as cur:
-        cur.execute("CREATE SCHEMA papers")
+        cur.execute("CREATE SCHEMA ops")
     restored.commit()
     subprocess.run([str(pg / "pg_restore"), "--exit-on-error", "--dbname", restored.dsn, str(backup)], check=True, capture_output=True)
     evidence = migration.backup_evidence(restored, backup)
@@ -334,7 +334,7 @@ def restored_backup(conn, tmp_path):
 
 def add_canonical_call(conn, since):
     with conn.cursor() as cur:
-        cur.execute("""INSERT INTO papers.token_usage_logs
+        cur.execute("""INSERT INTO ops.token_usage_logs
             (id,tstp,model_name,process_id,project_id,total_cost)
             VALUES (%s,%s,'gpt-5.5','sentiment_analyze','sentiment',0.1)""", (str(uuid4()), since.astimezone(timezone.utc).replace(tzinfo=None)))
 
@@ -351,7 +351,7 @@ def test_real_backup_restore_and_retirement_guards(conn, restored_backup):
     result = migration.retire_source(conn, report, evidence, backup, writers_quiescent=True, cutover_at=since)
     assert result["retired"]
     with conn.cursor() as cur:
-        cur.execute("SELECT to_regclass('public.token_usage_logs'),count(*) FROM papers.token_usage_logs")
+        cur.execute("SELECT to_regclass('public.token_usage_logs'),count(*) FROM ops.token_usage_logs")
         assert cur.fetchone() == (None, 2)
     conn.commit()
 

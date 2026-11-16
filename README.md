@@ -158,7 +158,7 @@ set_usage_callback(postgres_usage_callback(
 ))
 ```
 
-The callback skips events without `process_id`. For other events, it opens one connection, inserts into `papers.token_usage_logs`, commits once, and closes the connection. Database errors surface. `insert_usage_rows(connection, rows)` is also available from `llm_query_utils.usage_db` for caller-owned batches; each tuple must follow `USAGE_COLUMNS`, and the function does not commit or close the connection.
+The callback skips events without `process_id`. For other events, it opens one connection, inserts into `ops.token_usage_logs`, commits once, and closes the connection. Database errors surface. `insert_usage_rows(connection, rows)` is also available from `llm_query_utils.usage_db` for caller-owned batches; each tuple must follow `USAGE_COLUMNS`, and the function does not commit or close the connection.
 
 ## Logging direct Pi agents
 
@@ -176,11 +176,11 @@ In the calling project's root, create `.pi/usage-logging.json`:
 {
   "project_id": "llmpedia",
   "env_file": "../.env",
-  "table": "papers.token_usage_logs"
+  "table": "ops.token_usage_logs"
 }
 ```
 
-`env_file` resolves relative to this profile. Its `DB_NAME`, `DB_USER`, `DB_PASS`, `DB_HOST`, and `DB_PORT` values are authoritative for logging; stale environment values from a tmux server do not override them. Use literal credential values; the logger does not expand `${...}` references. Keep credentials out of the profile and version control. The logger targets the existing `papers.token_usage_logs` schema; it does not create tables.
+`env_file` resolves relative to this profile. Its `DB_NAME`, `DB_USER`, `DB_PASS`, `DB_HOST`, and `DB_PORT` values are authoritative for logging; stale environment values from a tmux server do not override them. Use literal credential values; the logger does not expand `${...}` references. Keep credentials out of the profile and version control. The logger targets the existing `ops.token_usage_logs` schema; it does not create tables.
 
 Run from that project root:
 

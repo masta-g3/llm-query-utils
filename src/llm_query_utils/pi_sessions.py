@@ -210,7 +210,7 @@ def import_sessions(
         with connection.cursor() as cursor:
             for offset in range(0, len(ids), BATCH_SIZE):
                 cursor.execute(
-                    'SELECT DISTINCT session_id FROM papers.token_usage_logs '
+                    'SELECT DISTINCT session_id FROM ops.token_usage_logs '
                     "WHERE session_id = ANY(%s) AND process_id IS DISTINCT FROM 'interactive'",
                     (ids[offset:offset+BATCH_SIZE],),
                 )

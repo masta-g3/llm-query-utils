@@ -108,7 +108,7 @@ Usage emission notes:
 pi-logged -> normal Pi + packaged extension
                          -> private pending JSON files
                          -> bounded Python uploader
-                         -> papers.token_usage_logs
+                         -> ops.token_usage_logs
 ```
 
 The optional `pi-logging` extra adds the existing PostgreSQL driver and dotenv configuration pattern. Each project opts in through `<cwd>/.pi/usage-logging.json`; its explicit credential file is authoritative even in tmux children. Python query callbacks remain separate from direct-Pi capture. Migrated consumers and this uploader share `usage_db.py`; they must not capture the same call through both paths. Apply the additive schema before releasing the writers. See [USAGE_LOGGING.md](USAGE_LOGGING.md) for the table and rollout contract.

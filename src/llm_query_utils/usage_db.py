@@ -45,7 +45,7 @@ def insert_usage_rows(connection: Any, rows: Iterable[tuple[Any, ...]]) -> int:
     columns = USAGE_COLUMNS + ("original_model_name", "provider")
     row_placeholders = "(" + ", ".join(["%s"] * len(columns)) + ")"
     sql = (
-        f"INSERT INTO papers.token_usage_logs ({', '.join(columns)}) VALUES "
+        f"INSERT INTO ops.token_usage_logs ({', '.join(columns)}) VALUES "
         + ", ".join([row_placeholders] * len(values_rows))
         + " ON CONFLICT (id) DO NOTHING"
     )

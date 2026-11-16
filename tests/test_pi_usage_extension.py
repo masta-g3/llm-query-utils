@@ -21,7 +21,7 @@ def run_node(tmp_path, body, *, config=_DEFAULT_CONFIG, extra_env=None):
             "project_id": "atlas",
             "profile_path": "/project/.pi/usage-logging.json",
             "spool_dir": str(tmp_path / "pending"),
-            "destination": "db.example:5432/usage/papers.token_usage_logs",
+            "destination": "db.example:5432/usage/ops.token_usage_logs",
             "python": "/venv/bin/python",
         }
     source = base64.b64encode(EXTENSION.read_bytes()).decode()

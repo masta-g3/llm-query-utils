@@ -22,7 +22,7 @@ from .usage import pi_total_cost
 from .usage_db import insert_usage_rows
 
 PROFILE_NAME = Path(".pi/usage-logging.json")
-ALLOWED_TABLE = "papers.token_usage_logs"
+ALLOWED_TABLE = "ops.token_usage_logs"
 BATCH_SIZE = 100
 CONNECT_TIMEOUT = 3
 STATEMENT_TIMEOUT_MS = 3000

@@ -69,7 +69,7 @@ def backfill_model_identity(conn, *, apply=False):
     mappings = [(original, canonical, provider) for original, (canonical, provider) in MODEL_ALIASES.items()]
     with conn.cursor() as cur:
         execute_values(cur, """SELECT p.model_name, count(*)
-            FROM papers.token_usage_logs p
+            FROM ops.token_usage_logs p
             JOIN (VALUES %s) AS aliases(original, canonical, provider)
               ON p.model_name=aliases.original
             WHERE p.original_model_name IS NULL AND p.provider IS NULL
@@ -77,7 +77,7 @@ def backfill_model_identity(conn, *, apply=False):
         counts = dict(cur.fetchall())
         updated = 0
         if apply:
-            execute_values(cur, """UPDATE papers.token_usage_logs p
+            execute_values(cur, """UPDATE ops.token_usage_logs p
                 SET original_model_name=p.model_name,
                     model_name=aliases.canonical, provider=aliases.provider
                 FROM (VALUES %s) AS aliases(original, canonical, provider)
@@ -140,7 +140,7 @@ def source_batches(conn):
 
 def target_rows(conn, ids):
     with conn.cursor(cursor_factory=RealDictCursor) as cur:
-        cur.execute(f"SELECT {TARGET_SELECT} FROM papers.token_usage_logs WHERE id=ANY(%s::uuid[])", (ids,))
+        cur.execute(f"SELECT {TARGET_SELECT} FROM ops.token_usage_logs WHERE id=ANY(%s::uuid[])", (ids,))
         return {row["id"]: row for row in cur}
 
 
@@ -204,7 +204,7 @@ def copy_usage(conn, *, apply=False):
         new = [row for row in batch if row["id"] not in existing]
         if new:
             with conn.cursor() as cur:
-                execute_values(cur, f"INSERT INTO papers.token_usage_logs ({', '.join(FIELDS)}) VALUES %s ON CONFLICT (id) DO NOTHING",
+                execute_values(cur, f"INSERT INTO ops.token_usage_logs ({', '.join(FIELDS)}) VALUES %s ON CONFLICT (id) DO NOTHING",
                                [tuple(row[key] for key in FIELDS) for row in new], page_size=1000)
                 inserted += cur.rowcount
     after = verify_usage(conn)
@@ -217,21 +217,21 @@ def attribute_pi(conn, profile_path, *, apply=False):
     project = profile.get("project_id")
     if not isinstance(project, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", project):
         raise ValueError("Invalid profile project_id")
-    if profile.get("table") != "papers.token_usage_logs":
-        raise ValueError("Profile must target papers.token_usage_logs")
+    if profile.get("table") != "ops.token_usage_logs":
+        raise ValueError("Profile must target ops.token_usage_logs")
     # A process prefix alone does not prove ownership. The old direct-Pi
     # uploader also wrote session_id and a provider-qualified model name.
     evidence = """split_part(process_id,'/',1)=%s AND process_id LIKE '%%/%%'
         AND session_id IS NOT NULL AND session_id<>''
         AND model_name LIKE '%%/%%'"""
     with conn.cursor() as cur:
-        cur.execute(f"""SELECT EXISTS (SELECT 1 FROM papers.token_usage_logs
+        cur.execute(f"""SELECT EXISTS (SELECT 1 FROM ops.token_usage_logs
             WHERE {evidence} AND project_id IS NOT NULL AND project_id<>%s)""", (project, project))
         if cur.fetchone()[0]:
             raise ValueError("Conflicting historical project attribution")
     matched = would_update = 0
     with conn.cursor(name="usage_pi_attribution", cursor_factory=RealDictCursor) as source:
-        source.execute(f"SELECT {TARGET_SELECT} FROM papers.token_usage_logs WHERE {evidence} ORDER BY id", (project,))
+        source.execute(f"SELECT {TARGET_SELECT} FROM ops.token_usage_logs WHERE {evidence} ORDER BY id", (project,))
         while batch := source.fetchmany(1000):
             matched += len(batch)
             updates = []
@@ -244,7 +244,7 @@ def attribute_pi(conn, profile_path, *, apply=False):
             would_update += len(updates)
             if apply and updates:
                 with conn.cursor() as cur:
-                    execute_values(cur, """UPDATE papers.token_usage_logs AS target
+                    execute_values(cur, """UPDATE ops.token_usage_logs AS target
                         SET project_id=changes.project_id,total_cost=changes.total_cost
                         FROM (VALUES %s) AS changes(project_id,total_cost,id)
                         WHERE target.id=changes.id""", updates,
@@ -257,14 +257,14 @@ def attribute_pi(conn, profile_path, *, apply=False):
 def backfill_zero_cache(conn, *, apply=False):
     if apply:
         sql = f"""WITH changed AS (
-            UPDATE papers.token_usage_logs
+            UPDATE ops.token_usage_logs
             SET total_cost=prompt_cost+completion_cost
             WHERE {ZERO_CACHE_BACKFILL_PREDICATE}
             RETURNING total_cost)
             SELECT count(*),coalesce(sum(total_cost),0) FROM changed"""
     else:
         sql = f"""SELECT count(*),coalesce(sum(prompt_cost+completion_cost),0)
-            FROM papers.token_usage_logs WHERE {ZERO_CACHE_BACKFILL_PREDICATE}"""
+            FROM ops.token_usage_logs WHERE {ZERO_CACHE_BACKFILL_PREDICATE}"""
     with conn.cursor() as cur:
         cur.execute(sql)
         matched, total = cur.fetchone()
@@ -286,7 +286,7 @@ def backup_evidence(conn, backup):
         raise ValueError("A nonempty backup file is required")
     # Run this ONLY against the separate database restored from this backup.
     with conn.cursor() as cur:
-        cur.execute("SELECT 1 FROM papers.token_usage_logs LIMIT 1")
+        cur.execute("SELECT 1 FROM ops.token_usage_logs LIMIT 1")
     return {"backup_sha256": backup_checksum(backup), "restored_database": database_identity(conn),
             "source_fingerprint": source_fingerprint(conn)}
 
@@ -315,7 +315,7 @@ def retire_source(conn, verification, restore_evidence, backup, *, writers_quies
     if verification.get("source_fingerprint") != fingerprint or restore_evidence.get("source_fingerprint") != fingerprint:
         raise ValueError("Source changed since reconciliation or restored backup; repeat both")
     with conn.cursor() as cur:
-        cur.execute("""SELECT count(*) FROM papers.token_usage_logs p
+        cur.execute("""SELECT count(*) FROM ops.token_usage_logs p
             WHERE p.project_id='sentiment' AND p.process_id=ANY(%s)
               AND p.tstp >= %s AND NOT EXISTS(SELECT 1 FROM public.token_usage_logs s WHERE s.id=p.id)""",
             (list(PROCESSES), cutover_at.astimezone(timezone.utc).replace(tzinfo=None)))
