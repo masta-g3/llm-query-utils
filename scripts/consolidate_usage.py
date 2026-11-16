@@ -17,7 +17,7 @@ from pathlib import Path
 import psycopg2
 from psycopg2.extras import RealDictCursor, execute_values
 
-from llm_query_utils.usage_models import MODEL_ALIASES
+from llm_query_utils.usage_models import model_identity
 
 SCHEMA_SQL = Path(__file__).resolve().parents[1] / "migrations/001_central_usage.sql"
 MODEL_SCHEMA_SQL = SCHEMA_SQL.with_name("002_usage_model_identity.sql")
@@ -65,24 +65,32 @@ def apply_schema(conn):
 
 
 def backfill_model_identity(conn, *, apply=False):
-    """Rename only explicit aliases, preserving originals and all usage values."""
-    mappings = [(original, canonical, provider) for original, (canonical, provider) in MODEL_ALIASES.items()]
+    """Rename only aliased models, preserving originals and all usage values.
+
+    Matches rows not yet normalized: no provider, and no original name or one equal
+    to the current name (rows written after migration 002 store their raw name).
+    """
+    pending = "p.provider IS NULL AND (p.original_model_name IS NULL OR p.original_model_name = p.model_name)"
     with conn.cursor() as cur:
-        execute_values(cur, """SELECT p.model_name, count(*)
+        cur.execute(f"SELECT DISTINCT p.model_name FROM ops.token_usage_logs p WHERE {pending}")
+        mappings = [(name, *model_identity(name)) for (name,) in cur.fetchall()]
+        mappings = [row for row in mappings if row[2] is not None]
+        if not mappings:
+            return {"matched": 0, "models": {}, "updated": 0, "dry_run": not apply}
+        execute_values(cur, f"""SELECT p.model_name, count(*)
             FROM ops.token_usage_logs p
             JOIN (VALUES %s) AS aliases(original, canonical, provider)
               ON p.model_name=aliases.original
-            WHERE p.original_model_name IS NULL AND p.provider IS NULL
+            WHERE {pending}
             GROUP BY p.model_name ORDER BY p.model_name""", mappings)
         counts = dict(cur.fetchall())
         updated = 0
         if apply:
-            execute_values(cur, """UPDATE ops.token_usage_logs p
+            execute_values(cur, f"""UPDATE ops.token_usage_logs p
                 SET original_model_name=p.model_name,
                     model_name=aliases.canonical, provider=aliases.provider
                 FROM (VALUES %s) AS aliases(original, canonical, provider)
-                WHERE p.model_name=aliases.original
-                  AND p.original_model_name IS NULL AND p.provider IS NULL""", mappings)
+                WHERE p.model_name=aliases.original AND {pending}""", mappings)
             updated = cur.rowcount
     return {"matched": sum(counts.values()), "models": counts, "updated": updated, "dry_run": not apply}
 

@@ -51,6 +51,7 @@ def test_usage_columns_are_the_shared_insert_contract():
 def test_insert_usage_rows_batches_without_owning_transaction():
     connection = Connection()
     row = tuple(range(len(USAGE_COLUMNS)))
+    row = row[:2] + ("unaliased-model",) + row[3:]
 
     assert insert_usage_rows(connection, [row, row]) == 2
 

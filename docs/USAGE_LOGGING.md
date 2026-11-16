@@ -38,7 +38,7 @@ The application owns connection configuration. Registration does not open a conn
 
 The shared INSERT function accepts rows in `usage_db.USAGE_COLUMNS` order. It does not commit or close a caller-owned connection. UUID conflicts are ignored for event replay. Ordinary callbacks generate an ID per event; they do not provide a durable queue. The direct-Pi uploader preserves its existing durable pending files, IDs, destination checks, and deletion-after-commit behavior. Do not enable a second Pi logging extension on Python query calls.
 
-The shared writer stores known reporting aliases under a canonical `model_name` and preserves the exact submitted identifier in `original_model_name`. `provider` records the provider from a recognized alias; bare model names and unknown identifiers do not establish a provider. Readers group by `model_name` and can use the other two columns for tracing. This storage normalization does not change query routing or pricing.
+The shared writer stores known reporting aliases under a canonical `model_name` and preserves the exact submitted identifier in `original_model_name`. Every model under the Claude subscription routes `claude-code/` and `claude-bridge/` reports as the bare Anthropic ID, so `claude-code/claude-opus-5-5` and `claude-bridge/claude-opus-5-5` both group as `claude-opus-5-5`. `provider` records the provider from a recognized alias or route; bare model names and unknown identifiers do not establish a provider. Readers group by `model_name` and can use the other two columns for tracing. This storage normalization does not change query routing or pricing.
 
 ## Prices are estimates, not bills
 
@@ -145,7 +145,7 @@ The `schema` command applies `migrations/001_central_usage.sql` and `migrations/
 
 Copying preserves UUIDs, UTC instants, process/model identity, token counts, raw nullable costs, and reasoning counts. Same-ID conflicts stop the copy; reruns skip identical records. Cost comparisons allow 1e-12 per field and 1e-6 across the copied source subset for float-to-numeric conversion. Differences above those bounds require investigation. NULL counts and non-cost fields must match exactly.
 
-`backfill-model-identity` changes only explicit known aliases without existing identity metadata. It preserves each changed row's original model name and provider, and leaves usage, costs, UUIDs, and unknown identifiers untouched. Repeating it skips already-normalized rows. Bare historical names remain unchanged; their provider is unknown. Complete any source-table copy, reconciliation, and historical Pi attribution before renaming historical models: copy verification compares model names exactly, and Pi attribution requires provider-qualified names.
+`backfill-model-identity` changes only known aliases and Claude routes that have no provider yet (rows written after migration 002 already hold their raw name in `original_model_name`). It preserves each changed row's original model name and provider, and leaves usage, costs, UUIDs, and unknown identifiers untouched. Repeating it skips already-normalized rows. Bare historical names remain unchanged; their provider is unknown. Complete any source-table copy, reconciliation, and historical Pi attribution before renaming historical models: copy verification compares model names exactly, and Pi attribution requires provider-qualified names.
 
 ## Post-commit rollout
 
