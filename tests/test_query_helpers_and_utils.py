@@ -1095,3 +1095,66 @@ def test_run_pi_cli_reports_assistant_error_with_success_exit_code(monkeypatch):
 
     with pytest.raises(RuntimeError, match="Pi CLI error: upstream unavailable"):
         query_module._run_pi_cli("claude", None, "hello")
+
+
+def _pi_result(returncode, stdout):
+    return SimpleNamespace(returncode=returncode, stdout=stdout, stderr="")
+
+
+_PI_TRANSPORT_FAILURE = '{"type":"error","message":"fetch failed: AggregateError (ETIMEDOUT)"}'
+_PI_SUCCESS = (
+    '{"type":"message_end","message":{"role":"assistant",'
+    '"content":[{"type":"text","text":"ok"}]}}'
+)
+
+
+def test_run_pi_cli_retries_transport_errors_for_tool_free_calls(monkeypatch):
+    results = [_pi_result(1, _PI_TRANSPORT_FAILURE), _pi_result(0, _PI_SUCCESS)]
+    monkeypatch.setattr(query_module.subprocess, "run", lambda *a, **k: results.pop(0))
+    monkeypatch.setattr(query_module.time, "sleep", lambda seconds: None)
+
+    output_text, _, _ = query_module._run_pi_cli("claude", None, "hello")
+
+    assert output_text == "ok"
+    assert results == []
+
+
+def test_run_pi_cli_raises_after_three_transport_failures(monkeypatch):
+    calls = []
+
+    def always_fails(*args, **kwargs):
+        calls.append(args)
+        return _pi_result(0, '{"type":"error","message":"WebSocket error"}')
+
+    monkeypatch.setattr(query_module.subprocess, "run", always_fails)
+    monkeypatch.setattr(query_module.time, "sleep", lambda seconds: None)
+
+    with pytest.raises(RuntimeError, match="Pi CLI error: WebSocket error"):
+        query_module._run_pi_cli("claude", None, "hello")
+    assert len(calls) == 3
+
+
+def test_run_pi_cli_does_not_retry_other_errors_or_tool_calls(monkeypatch):
+    calls = []
+
+    def fails(stdout):
+        def run(*args, **kwargs):
+            calls.append(args)
+            return _pi_result(1, stdout)
+        return run
+
+    monkeypatch.setattr(query_module.time, "sleep", lambda seconds: None)
+
+    monkeypatch.setattr(
+        query_module.subprocess, "run",
+        fails('{"type":"error","message":"Codex error: The usage limit has been reached"}'),
+    )
+    with pytest.raises(RuntimeError, match="usage limit"):
+        query_module._run_pi_cli("claude", None, "hello")
+    assert len(calls) == 1
+
+    calls.clear()
+    monkeypatch.setattr(query_module.subprocess, "run", fails(_PI_TRANSPORT_FAILURE))
+    with pytest.raises(RuntimeError, match="ETIMEDOUT"):
+        query_module._run_pi_cli("claude", None, "hello", {"tools": ["bash"]})
+    assert len(calls) == 1

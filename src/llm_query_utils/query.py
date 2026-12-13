@@ -756,14 +756,42 @@ def _fire_pi_usage(
     return event
 
 
+PI_TRANSPORT_ERRORS = (
+    "WebSocket error",
+    "WebSocket closed",
+    "fetch failed",
+    "upstream connect error",
+)
+PI_TRANSPORT_RETRY_DELAYS = (5, 15)
+
+
 def _run_pi_cli(
     llm_model: str,
     system_message: Optional[str],
     user_message: str,
     pi_options: Optional[dict] = None,
 ) -> tuple[str, Optional[dict], str]:
+    """Run Pi, retrying tool-free calls (no side effects) on transport errors."""
     cmd, timeout, cwd = _build_pi_command(llm_model, system_message, user_message, pi_options)
+    options = pi_options or {}
+    tool_free = not options.get("tools") and not options.get("extensions")
 
+    for delay in (*PI_TRANSPORT_RETRY_DELAYS, None):
+        try:
+            return _run_pi_cli_once(cmd, timeout, cwd)
+        except RuntimeError as error:
+            transport_error = any(marker in str(error) for marker in PI_TRANSPORT_ERRORS)
+            if delay is None or not tool_free or not transport_error:
+                raise
+            logger.warning(f"{error}; retrying Pi call in {delay}s")
+            time.sleep(delay)
+
+
+def _run_pi_cli_once(
+    cmd: list[str],
+    timeout: Optional[int],
+    cwd: Optional[str],
+) -> tuple[str, Optional[dict], str]:
     try:
         result = subprocess.run(
             cmd,
