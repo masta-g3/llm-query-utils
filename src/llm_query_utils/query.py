@@ -761,6 +761,7 @@ PI_TRANSPORT_ERRORS = (
     "WebSocket closed",
     "fetch failed",
     "upstream connect error",
+    "servers are currently overloaded",
 )
 PI_TRANSPORT_RETRY_DELAYS = (5, 15)
 

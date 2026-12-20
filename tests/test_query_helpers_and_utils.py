@@ -1108,8 +1108,15 @@ _PI_SUCCESS = (
 )
 
 
-def test_run_pi_cli_retries_transport_errors_for_tool_free_calls(monkeypatch):
-    results = [_pi_result(1, _PI_TRANSPORT_FAILURE), _pi_result(0, _PI_SUCCESS)]
+_PI_CODEX_OVERLOADED = (
+    '{"type":"error","message":"Codex error: Our servers are currently overloaded. '
+    'Please try again later."}'
+)
+
+
+@pytest.mark.parametrize("failure", [_PI_TRANSPORT_FAILURE, _PI_CODEX_OVERLOADED])
+def test_run_pi_cli_retries_transport_errors_for_tool_free_calls(monkeypatch, failure):
+    results = [_pi_result(1, failure), _pi_result(0, _PI_SUCCESS)]
     monkeypatch.setattr(query_module.subprocess, "run", lambda *a, **k: results.pop(0))
     monkeypatch.setattr(query_module.time, "sleep", lambda seconds: None)
 
